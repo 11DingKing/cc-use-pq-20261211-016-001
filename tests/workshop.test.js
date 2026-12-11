@@ -129,8 +129,8 @@ test('finished record retains exact allocation and ordered demonstration evidenc
   assert.equal(record.steps,3);
   const slip=model.printable('morning');
   assert.ok(slip.includes('签发 '+record.at));
-  assert.ok(slip.includes('F-A · 280 g'));
-  assert.ok(slip.includes('F-B · 40 g'));
+  assert.ok(slip.includes('F-A · 累计实发 280 g'));
+  assert.ok(slip.includes('F-B · 累计实发 40 g'));
   assert.ok(slip.includes(record.completed[2].explanation));
   const history=model.history('morning');
   assert.deepEqual(history.map(row=>row.kind),['plan','reserve','issue','issue','issue','issue','issue','step','step','step','finish']);

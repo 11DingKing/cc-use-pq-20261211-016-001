@@ -45,14 +45,15 @@ export async function walk(page, logger, origin, model) {
   logger.boundary('competing-plan');
   await click('[data-group="family"]');
   await see('[data-prep="family"]');
-  await select('[name="count"]').fill('10');
+  await select('[name="count"]').fill('8');
   await click('[data-forecast]');
-  await see('[data-forecast-ready="false"]');
+  await see('[data-forecast-ready="true"]');
   await operation('[data-save]', 1, 'family');
   await text('[data-prep-version]', '1');
-  assert.equal(await select('[data-reserve]').isDisabled(), true);
+  // 竞争组锁定 8 人份额后，面粉自由余量仅剩 20 g，晨间组插班差额无法满足。
+  await operation('[data-reserve]', 2, 'family');
+  assert.equal(model.group('family').state, 'reserved');
   assert.deepEqual(model.group('morning'), original);
-  assert.equal(model.group('family').state, 'draft');
 
   await click('[data-group="morning"]');
   await see('[data-prep="morning"]');
@@ -91,27 +92,104 @@ export async function walk(page, logger, origin, model) {
   await view('teaching', '[data-teaching]');
   assert.equal(await select('[data-step="fold"]').isDisabled(), true);
   await operation('[data-step="mix"]', 6);
-  assert.equal(await select('[data-step="fold"]').isDisabled(), true);
+  const firstDemoAt = model.group('morning').done.mix;
+
+  // 迟到插班：竞争组占着面粉，插班 3 人差额 240 g 无法满足，409 且工作版不变。
+  await view('prep', '[data-prep="morning"]', 'addon-blocked');
+  await click('[data-addon-open]');
+  await see('[data-addon-dialog]');
+  await select('[name="count"]').fill('3');
+  await click('[data-addon-check]');
+  await see('[data-addon-ready="false"]');
+  await click('[data-addon-confirm]');
+  await text('#notice', '自由余量不足以覆盖插班差额');
+  assert.equal(model.group('morning').revision, 6);
+  assert.equal(model.group('morning').addon ?? null, null);
+  await page.keyboard.press('Escape');
+  await select('[data-addon-dialog]').waitFor({state:'detached'});
+
+  // 竞争组释放后撤回争用，晨间组插班 2 人成功。
+  await click('[data-group="family"]');
+  await see('[data-prep="family"]');
+  await operation('[data-cancel]', 3, 'family');
+  await click('[data-group="morning"]');
+  await see('[data-prep="morning"]');
+  logger.boundary('addon');
+  await click('[data-addon-open]');
+  await see('[data-addon-dialog]');
+  await select('[name="count"]').fill('2');
+  await click('[data-addon-check]');
+  await see('[data-addon-ready="true"]');
+  await operation('[data-addon-confirm]', 7);
+  assert.equal(model.group('morning').plan.count, 6);
+  assert.deepEqual(model.group('morning').allocation.filter(a => a.addon && a.food === 'flour')
+    .map(a => [a.lot, a.grams]), [['F-B', 160]]);
+  // 同物理批次 F-B 同时承载原示范 40 g（已发）与插班增补 160 g（未发），各自独立记账。
+  assert.deepEqual(model.group('morning').allocation.filter(a => a.lot === 'F-B')
+    .map(a => [a.grams, a.issued, Boolean(a.addon)]), [[40, 40, false], [160, 0, true]]);
+
+  // 增补未发前撤回，人数与备料恢复到插班前；随后重新办理插班。
+  await view('materials', '[data-materials]', 'addon-withdraw');
+  await click('[data-withdraw-open]');
+  await see('[data-addon-dialog]');
+  await operation('[data-withdraw-confirm]', 8);
+  assert.equal(model.group('morning').plan.count, 4);
+  assert.equal(model.group('morning').allocation.some(a => a.addon), false);
+  assert.equal(model.group('morning').done.mix, firstDemoAt);
+  await view('prep', '[data-prep="morning"]', 'addon-readd');
+  await click('[data-addon-open]');
+  await select('[name="count"]').fill('2');
+  await click('[data-addon-check]');
+  await see('[data-addon-ready="true"]');
+  await operation('[data-addon-confirm]', 9);
+  assert.equal(model.group('morning').plan.count, 6);
+
+  // 增补条目与原条目同批次共存；历史已发的 40 g 状态不变，新增须发料确认。
+  await view('materials', '[data-materials]', 'addon-issue');
+  const addonLots = model.group('morning').allocation.filter(a => a.addon).map(a => a.id);
+  let revision = 9;
+  for (const entry of addonLots) {
+    await operation('[data-issue="' + entry + '"]', ++revision);
+  }
+  assert.equal(model.group('morning').allocation.find(a => a.lot === 'F-A' && !a.id).issued, 280);
+  // 任一增补已发料后撤回被拒绝。
+  await click('[data-withdraw-open]');
+  await see('[data-addon-dialog]');
+  await click('[data-withdraw-confirm]');
+  await text('#notice', '插班增补食材已有发放');
+  assert.equal(model.group('morning').revision, revision);
+  await page.keyboard.press('Escape');
+
+  // 原示范保留首次完成时间；补领到位后确认迟到学员补做，再推进后续环节。
+  await view('teaching', '[data-teaching]', 'addon-catchup');
+  assert.equal(model.group('morning').done.mix, firstDemoAt);
+  await text('[data-step-status="mix"]', '待插班补做');
+  await operation('[data-catchup="mix"]', ++revision);
   await view('materials', '[data-materials]');
-  await operation('[data-issue="G-A"]', 7);
-  await operation('[data-issue="O-A"]', 8);
+  for (const entry of model.group('morning').allocation.filter(a => !a.issued).map(a => a.id ?? a.lot)) {
+    await operation('[data-issue="' + entry + '"]', ++revision);
+  }
   await view('teaching', '[data-teaching]');
-  await operation('[data-step="fold"]', 9);
-  await operation('[data-step="tell"]', 10);
+  // fold/tell 在插班后才首次确认，前置已覆盖全组，确认即覆盖，无需单独补做。
+  await operation('[data-step="fold"]', ++revision);
+  await operation('[data-step="tell"]', ++revision);
+  assert.deepEqual(model.group('morning').covered, ['mix', 'fold', 'tell']);
   logger.boundary('record');
-  await operation('[data-finish]', 11);
+  await operation('[data-finish]', ++revision);
   await see('[data-record="morning"]');
   const [download] = await Promise.all([
     page.waitForEvent('download'),
     page.getByRole('link', {name:'下载课后记录'}).click(),
   ]);
   const slip = await readFile(await download.path(), 'utf8');
-  assert.ok(slip.includes('F-A · 280 g'));
-  assert.ok(slip.includes('F-B · 40 g'));
-  assert.ok(slip.includes('讲解呈现'));
+  assert.ok(slip.includes('F-A · 累计实发 280 g'));
+  assert.ok(slip.includes('F-B · 累计实发 200 g'));
+  assert.ok(slip.includes('插班补做'));
+  assert.ok(slip.includes('6 人'));
 
   await view('history', '[data-history]', 'history');
   await page.getByText('领料 面粉 · 280 g').waitFor();
+  await page.getByText('迟到插班 · 增加 2 人').first().waitFor();
   logger.boundary('pantry');
   await click('#pantry');
   await see('[data-pantry]');
@@ -119,7 +197,7 @@ export async function walk(page, logger, origin, model) {
   await click('[data-food-detail="flour"]');
   await see('[data-food="flour"]');
   const flour = model.supply().find(row => row.id === 'flour');
-  assert.deepEqual([flour.held, flour.issued, flour.free], [0, 320, 660]);
+  assert.deepEqual([flour.held, flour.issued, flour.free], [0, 480, 500]);
 
   logger.boundary('records-index');
   await click('#records');

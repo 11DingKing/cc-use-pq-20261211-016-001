@@ -3,7 +3,8 @@ import {groups,menuList,groupPlan,recipe,lesson} from '../workshop/menu.js';
 import {demand,expectRevision} from '../workshop/rules.js';
 import {inventory,allocate,reserve,materialStatus} from '../ingredients/allocation.js';
 import {forecast,remaining,foodDemand} from '../ingredients/forecast.js';
-import {stageStatus,handout,demonstrated,finish} from '../workshop/progress.js';
+import {reserveAddon,withdrawAddon,addonPreview as previewAddon} from '../ingredients/addon.js';
+import {stageStatus,handout,demonstrated,caughtUp,finish} from '../workshop/progress.js';
 import {detail,overview,printable,actionLog} from '../workshop/records.js';
 import {teachingSummary} from '../workshop/summary.js';
 
@@ -77,6 +78,8 @@ export function counter(path,clock=()=>new Date()) {
       let next;
       if (action === 'plan' || action === 'cancel' || action === 'reserve') {
         demand(['draft','reserved'].includes(work.state),'inactive','已经发料的小组不能改变准备稿');
+        // 插班未撤回前，原准备稿与备料承诺不可改或解除，避免增补条目失去基线。
+        if (work.addon && action !== 'reserve') demand(false,'addon_open','请先撤回插班再调整或解除准备稿');
         if (action==='cancel') demand(work.state==='reserved','not_reserved','没有可取消的准备承诺');
         if (action==='reserve') demand(work.state==='draft','already_reserved','已经锁定备料');
         const plan = action === 'plan' ? groupPlan(input) : work.plan;
@@ -86,7 +89,24 @@ export function counter(path,clock=()=>new Date()) {
           history:[...work.history,{kind:action,at}]};
       } else if (action === 'issue') next = handout(work,input.lot,at);
       else if (action === 'step') next = demonstrated(work,input.step,at);
-      else {
+      else if (action === 'catchup') next = caughtUp(work,input.step,at);
+      else if (action === 'addon' || action === 'withdraw') {
+        if (action === 'addon') {
+          const {entries,rows,target}=reserveAddon(work,works(),input.count,at);
+          const planRows=work.plan.rows.map(row=>({...row,
+            grams:row.grams+(rows.find(item=>item.food===row.food)?.delta??0)}));
+          next = {...work,revision:work.revision+1,
+            plan:{...work.plan,count:target,rows:planRows},
+            allocation:[...work.allocation,...entries],
+            addon:{count:input.count,at,planBefore:work.plan,entries:entries.map(item=>item.id)},
+            history:[...work.history,{kind:'addon',count:input.count,at}]};
+        } else {
+          const allocation=withdrawAddon(work);
+          next = {...work,revision:work.revision+1,plan:work.addon.planBefore,allocation,
+            addon:null,catchUp:{},covered:[],
+            history:[...work.history,{kind:'withdraw',at}]};
+        }
+      } else {
         demand(action==='finish','unknown_action','未知操作',404);
         next = finish(work,at);
       }
@@ -106,10 +126,15 @@ export function counter(path,clock=()=>new Date()) {
     supply:()=>remaining(works()),
     stockDetail:food=>({lots:inventory(works()).filter(row=>row.food===food),demand:foodDemand(works(),food)}),
     forecast:(id,proposal)=>forecast(group(id),proposal,works()),
-    materials:id=>({id,state:group(id).state,revision:group(id).revision,rows:materialStatus(group(id))}),
+    addonPreview:(id,count)=>previewAddon(group(id),works(),count),
+    materials:id=>{
+      const work=group(id);
+      return {id,state:work.state,revision:work.revision,addon:work.addon,rows:materialStatus(work)};
+    },
     stages:id=>{
       const work=group(id);
-      return {id,state:work.state,revision:work.revision,steps:stageStatus(work),summary:teachingSummary(work)};
+      return {id,state:work.state,revision:work.revision,addon:work.addon,
+        steps:stageStatus(work),summary:teachingSummary(work)};
     },
     explanation:(id,step)=>lesson(group(id).plan.menu,step),
     history:id=>actionLog(group(id)),

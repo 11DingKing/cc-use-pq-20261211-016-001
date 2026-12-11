@@ -68,7 +68,10 @@ export async function preparation(host,id,menus,events) {
   change.addEventListener('input',dirty);
   const controls=actions(lock);
   if (state==='reserved') controls.append(button('释放备料承诺',()=>events.submit('cancel',{revision}),{class:'alt','data-cancel':true}));
+  const addonHost=el('div',{'data-addon-host':true});
+  if (['reserved','teaching'].includes(state)) controls.append(
+    button('迟到插班',async()=>(await import('./addon.js')).addonDialog(addonHost,id,revision,events),
+      {class:'alt','data-addon-open':true}));
   host.replaceChildren(h(2,plan.label+' · 准备稿',{'data-prep':id}),status,
-    ...(available?[panel(h(3,'调整准备稿'),change)]:[]),suggestions,list,preview,
-    ...(available?[controls]:[]));
+    ...(available?[panel(h(3,'调整准备稿'),change)]:[]),suggestions,list,preview,controls,addonHost);
 }

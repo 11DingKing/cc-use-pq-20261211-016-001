@@ -15,10 +15,17 @@ const featurePhases = {
   preparation:'preparation', forecast:'forecast', teaching:'stages',
   explain:'explanation', handout:'materials', records:'record',
   history:'history', pantry:'pantry', 'stock-detail':'stock-detail',
+  addon:'addon-blocked',
 };
+// 插班办理、确认、撤回与补认交互窗口中允许新加载的脚本上限。
+const addonWindow = new Set(['addon-blocked','addon','addon-withdraw','addon-readd',
+  'addon-issue','addon-catchup']);
+const entryWireLimit = 12500;
+const entryScriptLimit = 7800;
+const addonScriptLimit = 6500;
 
 function verifyTraffic(variant, requests, buckets) {
-  for (const category of ['plan','supply','stages','lesson','record']) {
+  for (const category of ['plan','supply','stages','lesson','record','addon']) {
     assert.equal(buckets.entry[category], undefined, category);
   }
   assert.deepEqual(requests.filter(row => row.phase === 'entry' && row.path.startsWith('/api/'))
@@ -37,6 +44,9 @@ function verifyTraffic(variant, requests, buckets) {
     assert.equal(first?.phase, phase, path);
     assert.equal(first?.status, 200, path);
   }
+  const addonCalls = requests.filter(row => row.path.endsWith('/addon-preview'));
+  assert.ok(addonCalls.length >= 2, '至少覆盖短缺与成功两次插班核对');
+  assert.ok(addonCalls.every(row => addonWindow.has(row.phase)));
   if (variant === 'split') {
     for (const [name, phase] of Object.entries(featurePhases)) {
       const file = manifest.split.find(entry => entry.sources.includes('client/' + name + '.js'));
@@ -45,6 +55,11 @@ function verifyTraffic(variant, requests, buckets) {
       assert.equal(first?.phase, phase, name);
       assert.equal(first?.status, 200, name);
     }
+    // 插班交互窗口的新加载 JavaScript 合计不得超过预算。
+    const windowWire = requests
+      .filter(row => addonWindow.has(row.phase) && row.category === 'script')
+      .reduce((sum, row) => sum + row.wire, 0);
+    assert.ok(windowWire <= addonScriptLimit, '插班窗口脚本 ' + windowWire + ' 字节');
   }
 }
 
@@ -73,10 +88,17 @@ async function visit(variant) {
     assert.deepEqual(errors, []);
     assert.equal(happened.end.display.viewport, happened.end.display.content);
     assert.equal(happened.initial.display.viewport, happened.initial.display.content);
+    assert.equal(happened.end.display.content, standard.viewport.width, '页面横向无溢出');
     const layout = stability(happened.end.display.layout);
     assert.ok(layout <= .1, '累积布局偏移 ' + layout);
+    const entryTotal = Object.values(buckets.entry).reduce((sum, cell) => sum + cell.wire, 0);
+    const entryScript = buckets.entry.script.wire;
+    if (variant === 'split') {
+      assert.ok(entryTotal <= entryWireLimit, '首屏总传输 ' + entryTotal);
+      assert.ok(entryScript <= entryScriptLimit, '首屏脚本 ' + entryScript);
+    }
     return {
-      outcome:happened.result, buckets, layout,
+      outcome:happened.result, buckets, layout, entryTotal, entryScript,
       initial:happened.initial, runtime:happened.end.values,
       waterfall:waterfall(happened.requests),
     };
@@ -99,13 +121,16 @@ try {
   await writeFile(resolve(where, 'comparison.md'),markdown(output));
   for (const [name, report] of Object.entries({single, split})) {
     console.log(name, JSON.stringify({
-      startup:report.buckets.entry, phases:report.buckets, layout:report.layout,
+      startup:report.buckets.entry, entryTotal:report.entryTotal,
+      addonWindow:Object.fromEntries(Object.entries(report.buckets).filter(([phase]) =>
+        ['addon-blocked','addon','addon-withdraw','addon-readd','addon-issue','addon-catchup'].includes(phase))),
+      phases:report.buckets, layout:report.layout,
       paint:report.initial.display.paint, runtime:report.runtime,
       flour:report.outcome.supply.find(row => row.id === 'flour'),
       revision:report.outcome.record.revision, calls:report.waterfall.length,
     }, null, 2));
   }
-  console.log('两种构建业务结果一致；部分领料、原回执恢复、延迟脚本与库存流水通过');
+  console.log('两种构建业务结果一致；插班补领、竞争撤回、补做结课、原回执恢复与延迟脚本预算通过');
 } finally {
-  await browser.close();
+  browser.close();
 }

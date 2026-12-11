@@ -60,6 +60,7 @@ test('traffic aggregation retains unsuccessful requests and correct phase counte
   assert.deepEqual(waterfall([]),[]);
   assert.equal(kind('/api/group/morning/preview'),'plan');
   assert.equal(kind('/api/forecast/morning'),'plan');
+  assert.equal(kind('/api/group/morning/addon-preview'),'addon');
   assert.equal(kind('/api/group/morning/materials'),'supply');
   assert.equal(kind('/api/group/morning/stages'),'stages');
   assert.equal(kind('/api/group/morning/lesson/mix'),'lesson');

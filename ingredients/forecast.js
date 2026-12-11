@@ -5,6 +5,7 @@ import {demand,quantity,text} from '../workshop/rules.js';
 
 export function forecast(work,proposal,works) {
   demand(['draft','reserved'].includes(work.state),'inactive','已领料的小组不能重新估算准备');
+  demand(!work.addon,'addon_open','请先撤回插班再重新估算准备');
   const plan=groupPlan(proposal);
   const stock=inventory(works,work.id);
   const proposed=allocate(plan,stock);

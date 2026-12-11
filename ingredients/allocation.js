@@ -47,11 +47,16 @@ export function reserve(plan, works, id) {
   return result.allocation;
 }
 
-export function issue(work, lot) {
-  const row = work.allocation.find(item => item.lot === lot);
+export function findEntry(work,target) {
+  return work.allocation.find(item=>item.id===target)
+    ?? work.allocation.find(item=>!item.id&&item.lot===target);
+}
+
+export function issue(work, target) {
+  const row=findEntry(work,target);
   demand(row,'missing_lot','当前小组没有这份备料',404);
   demand(row.issued === 0,'issued','该批次本组已经领取');
-  return work.allocation.map(item => item.lot === lot ? {...item,issued:item.grams} : item);
+  return work.allocation.map(item=>item===row ? {...item,issued:item.grams} : item);
 }
 
 export function materialStatus(work) {
@@ -59,6 +64,10 @@ export function materialStatus(work) {
     const selected = work.allocation.filter(item => item.food === row.food);
     const held = selected.reduce((sum,item) => sum+item.grams,0);
     const issued = selected.reduce((sum,item) => sum+item.issued,0);
-    return {...row,held,issued,ready:issued === row.grams,lots:selected};
+    const addons = selected.filter(item=>item.addon);
+    const addonHeld = addons.reduce((sum,item)=>sum+item.grams,0);
+    const addonIssued = addons.reduce((sum,item)=>sum+item.issued,0);
+    return {...row,held,issued,ready:issued === row.grams,lots:selected,
+      addonHeld,addonIssued,addonReady:addonHeld===0||addonIssued===addonHeld};
   });
 }

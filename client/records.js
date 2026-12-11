@@ -5,7 +5,8 @@ function details(record) {
   const supplies=el('ul',{class:'rows'},...record.materials.map(row=>el('li',{},h(3,row.name),
     p(grams(row.grams)),p(row.lots.map(lot=>lot.lot+' '+grams(lot.issued)).join(' · '),{class:'note'}))));
   const steps=el('ol',{class:'rows'},...record.completed.map(step=>el('li',{},h(3,step.title),
-    p(step.explanation),p(step.at,{class:'note'}))));
+    p(step.explanation),p('原示范 '+step.at,{class:'note'}),
+    step.catchUpAt?p('插班补做 '+step.catchUpAt,{class:'note','data-catchup-record':step.id}):null)));
   return panel(h(2,record.label,{'data-record':record.id}),p(record.menu+' · '+record.count+' 人'),
     p('签发工作版 '+record.revision),h(3,'实际领料'),supplies,h(3,'实际演示'),steps,
     actions(el('a',{href:'/api/group/'+record.id+'/record.txt',download:true},'下载课后记录')));

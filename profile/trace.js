@@ -8,6 +8,7 @@ export const standard = {
 
 export function kind(path) {
   if (path.endsWith('/preview') || path.startsWith('/api/forecast/')) return 'plan';
+  if (path.endsWith('/addon-preview')) return 'addon';
   if (path.endsWith('/materials')) return 'supply';
   if (path.endsWith('/stages')) return 'stages';
   if (path.includes('/lesson/')) return 'lesson';
